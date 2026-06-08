@@ -2,6 +2,7 @@ import { type NextRequest, NextResponse } from "next/server";
 
 const COUNTRY_COOKIE = "spree_country";
 const LOCALE_COOKIE = "spree_locale";
+const TENANT_COOKIE = "spree_tenant";
 const COOKIE_MAX_AGE = 365 * 24 * 60 * 60;
 
 const HAS_COUNTRY_LOCALE = /^\/([a-z]{2})\/([a-z]{2})(\/|$)/i;
@@ -35,12 +36,25 @@ function setLocaleCookies(
 }
 
 /**
+ * Set tenant header and cookie on the response.
+ * The Rails backend reads X-Tenant to switch PostgreSQL schemas via Apartment gem.
+ */
+function setTenantHeaders(response: NextResponse, host: string): void {
+  response.headers.set("X-Tenant", host);
+  response.cookies.set(TENANT_COOKIE, host, {
+    path: "/",
+    maxAge: COOKIE_MAX_AGE,
+  });
+}
+
+/**
  * Creates a Next.js middleware that handles:
  * - Redirecting bare paths to /{country}/{locale}/...
  * - Detecting country from cookies → geo headers → default
  * - Detecting locale from cookies → accept-language → default
  * - Syncing spree_country / spree_locale cookies with URL segments so
  *   server-side data fetching (via `getLocaleOptions()`) uses the correct market
+ * - Detecting tenant host and setting X-Tenant header + spree_tenant cookie
  */
 export function createSpreeMiddleware(
   config: SpreeMiddlewareConfig = {},
@@ -56,15 +70,24 @@ export function createSpreeMiddleware(
 
   return function middleware(request: NextRequest) {
     const { pathname } = request.nextUrl;
+    const host = (
+      request.nextUrl.host ??
+      request.headers.get("host") ??
+      ""
+    ).split(":")[0];
 
     // Skip static routes
     if (staticRoutes.some((route) => pathname.startsWith(route))) {
-      return NextResponse.next();
+      const response = NextResponse.next();
+      setTenantHeaders(response, host);
+      return response;
     }
 
     // Skip if pathname contains a file extension (static assets)
     if (/\.\w+$/.test(pathname)) {
-      return NextResponse.next();
+      const response = NextResponse.next();
+      setTenantHeaders(response, host);
+      return response;
     }
 
     // Already has /{country}/{locale} prefix — sync cookies with URL segments
@@ -76,6 +99,7 @@ export function createSpreeMiddleware(
         match[1].toLowerCase(),
         match[2].toLowerCase(),
       );
+      setTenantHeaders(response, host);
       return response;
     }
 
@@ -101,6 +125,7 @@ export function createSpreeMiddleware(
 
     const response = NextResponse.redirect(url);
     setLocaleCookies(response, country, locale);
+    setTenantHeaders(response, host);
     return response;
   };
 }

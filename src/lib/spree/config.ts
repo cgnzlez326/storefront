@@ -1,4 +1,5 @@
 import { type Client, createClient } from "@spree/sdk";
+import { cookies } from "next/headers";
 import type { SpreeNextConfig } from "./types";
 
 let _client: Client | null = null;
@@ -51,4 +52,17 @@ export function getConfig(): SpreeNextConfig {
 export function resetClient(): void {
   _client = null;
   _config = null;
+}
+
+/**
+ * Get the current tenant from the spree_tenant cookie (set by middleware).
+ * Returns undefined during static prerendering (cookies() throws).
+ */
+export async function getTenant(): Promise<string | undefined> {
+  try {
+    const cookieStore = await cookies();
+    return cookieStore.get("spree_tenant")?.value;
+  } catch {
+    return undefined;
+  }
 }
